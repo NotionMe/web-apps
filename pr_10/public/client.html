@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bistro — панель доставки</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #14100c;
+        --panel: #1d1712;
+        --panel-soft: #26201a;
+        --border: #362c23;
+        --text: #f4ece4;
+        --muted: #b3a294;
+        --accent: #ea580c;
+        --success: #3ecf8e;
+        --danger: #ff6b6b;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 12% -10%, #3a2113, transparent 55%), var(--bg);
+        color: var(--text);
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        padding: 28px;
+      }
+
+      header { max-width: 1180px; margin: 0 auto 22px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 24px; letter-spacing: 0.2px; }
+      .subtitle { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+
+      .badge { padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--panel); color: var(--muted); }
+      .badge.online { color: var(--success); border-color: rgba(62, 207, 142, 0.35); background: rgba(62, 207, 142, 0.08); }
+      .badge.offline { color: var(--danger); border-color: rgba(255, 107, 107, 0.35); background: rgba(255, 107, 107, 0.08); }
+
+      main { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px; }
+
+      section { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+      section h2 { margin: 0 0 4px; font-size: 16px; }
+      section p.hint { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+      .field { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+      .field > input, .field > select { flex: 1 1 140px; min-width: 0; }
+      input, select {
+        background: var(--panel-soft); border: 1px solid var(--border); color: var(--text);
+        border-radius: 10px; padding: 10px 12px; font-size: 14px; outline: none;
+      }
+      input:focus, select:focus { border-color: var(--accent); }
+
+      button {
+        background: var(--accent); color: #fff; border: 0; border-radius: 10px;
+        padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; transition: filter 0.15s;
+      }
+      button:hover { filter: brightness(1.1); }
+      button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); font-weight: 500; }
+      button.ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+      ul.events { list-style: none; margin: 14px 0 0; padding: 0; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+      ul.events li { background: var(--panel-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
+      ul.events li time { display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+      ul.events li.room { border-left: 3px solid var(--success); }
+      ul.events li.error { border-left: 3px solid var(--danger); }
+      ul.events li.sse { border-left: 3px solid #b388ff; }
+
+      .empty { color: var(--muted); font-size: 13px; margin-top: 12px; }
+      pre { white-space: pre-wrap; word-break: break-word; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Bistro — панель доставки</h1>
+        <p class="subtitle">Практична робота №10: WebSocket, кімнати, SSE та email-нотифікації</p>
+      </div>
+      <span id="connection" class="badge offline">Не підключено</span>
+    </header>
+
+    <main>
+      <section>
+        <h2>Глобальне широкомовлення</h2>
+        <p class="hint">Подія <code>broadcastNotification</code> транслюється всім активним сокетам через <code>server.emit('globalAlert')</code>. Відкрийте сторінку у двох вкладках.</p>
+        <div class="field">
+          <input id="broadcast-text" type="text" placeholder="Текст сповіщення" value="Кухня відкрита: сьогодні нова паста Карбонара" />
+          <button id="broadcast-send">Надіслати</button>
+        </div>
+        <div class="field">
+          <button class="ghost" id="ping">Перевірити ping</button>
+        </div>
+        <ul class="events" id="broadcast-events"></ul>
+      </section>
+
+      <section>
+        <h2>Кімната доставки</h2>
+        <p class="hint">Підписка на кімнату <code>delivery_&lt;orderId&gt;</code>. Події надходять лише учасникам цієї кімнати.</p>
+        <div class="field">
+          <input id="room-id" type="text" placeholder="delivery_101" value="delivery_101" />
+          <button id="room-join">Приєднатися</button>
+          <button class="ghost" id="room-leave">Вийти</button>
+        </div>
+        <ul class="events" id="room-events"></ul>
+      </section>
+
+      <section>
+        <h2>Етап приготування замовлення</h2>
+        <p class="hint"><code>PATCH /orders/:id/status</code> оновлює етап, надсилає подію <code>courierLocationUpdated</code> у кімнату та HTML-лист через Mailpit (<code>http://localhost:8025</code>).</p>
+        <div class="field">
+          <input id="order-id" type="text" placeholder="UUID замовлення" />
+          <input id="courier-name" type="text" placeholder="Кур’єр (необов’язково)" value="Олег" />
+        </div>
+        <div class="field">
+          <select id="order-status">
+            <option value="COOKING">COOKING — готується</option>
+            <option value="READY">READY — готово до видачі</option>
+            <option value="HANDED_TO_COURIER" selected>HANDED_TO_COURIER — передано кур’єру</option>
+            <option value="DELIVERED">DELIVERED — доставлено</option>
+            <option value="CANCELLED">CANCELLED — скасовано</option>
+          </select>
+          <button id="order-update">Оновити етап</button>
+        </div>
+        <pre id="order-result" class="empty">Тут з’явиться відповідь сервера.</pre>
+      </section>
+
+      <section>
+        <h2>Потік Server-Sent Events</h2>
+        <p class="hint">Ендпоінт <code>/notifications/events/stream</code> щоразу за 5 секунд повертає системні метрики сервера.</p>
+        <div class="field">
+          <button id="sse-start">Підключитися до потоку</button>
+          <button class="ghost" id="sse-stop">Відключитися</button>
+        </div>
+        <ul class="events" id="sse-events"></ul>
+      </section>
+    </main>
+
+    <script>
+      const socket = io({ transports: ['websocket'] });
+      const connectionBadge = document.getElementById('connection');
+
+      const appendEvent = (listId, text, kind = '') => {
+        const list = document.getElementById(listId);
+        const item = document.createElement('li');
+        item.className = `event-item ${kind}`.trim();
+
+        const time = document.createElement('time');
+        time.textContent = new Date().toLocaleTimeString('uk-UA');
+
+        const body = document.createElement('span');
+        body.textContent = text;
+
+        item.append(time, body);
+        list.prepend(item);
+
+        while (list.children.length > 30) {
+          list.lastElementChild.remove();
+        }
+      };
+
+      socket.on('connect', () => {
+        connectionBadge.textContent = `Підключено: ${socket.id}`;
+        connectionBadge.className = 'badge online';
+        appendEvent('broadcast-events', 'З’єднання встановлено');
+      });
+
+      socket.on('disconnect', () => {
+        connectionBadge.textContent = 'З’єднання втрачено';
+        connectionBadge.className = 'badge offline';
+        appendEvent('broadcast-events', 'Сервер закрив з’єднання', 'error');
+      });
+
+      socket.on('pong', ({ timestamp, echo }) => {
+        appendEvent('broadcast-events', `pong ${timestamp} (echo: ${JSON.stringify(echo)})`);
+      });
+
+      socket.on('globalAlert', ({ message, deliveredAt }) => {
+        appendEvent('broadcast-events', `${message} — ${deliveredAt}`, 'room');
+      });
+
+      socket.on('joined', ({ roomId }) => {
+        appendEvent('room-events', `Приєднано до кімнати ${roomId}`, 'room');
+      });
+
+      socket.on('left', ({ roomId }) => {
+        appendEvent('room-events', `Вихід із кімнати ${roomId}`);
+      });
+
+      socket.on('courierLocationUpdated', ({ orderId, status, courierName, updatedAt }) => {
+        const courier = courierName ? `, кур’єр: ${courierName}` : '';
+        appendEvent('room-events', `Замовлення ${orderId}: етап ${status}${courier} (${updatedAt})`, 'room');
+      });
+
+      socket.on('exception', (error) => {
+        appendEvent('room-events', `Помилка: ${error.message}`, 'error');
+      });
+
+      document.getElementById('broadcast-send').addEventListener('click', () => {
+        const input = document.getElementById('broadcast-text');
+        socket.emit('broadcastNotification', input.value.trim());
+      });
+
+      document.getElementById('ping').addEventListener('click', () => {
+        socket.emit('ping', { from: socket.id, at: new Date().toISOString() });
+      });
+
+      document.getElementById('room-join').addEventListener('click', () => {
+        const roomId = document.getElementById('room-id').value.trim();
+        socket.emit('joinRoom', { roomId });
+      });
+
+      document.getElementById('room-leave').addEventListener('click', () => {
+        const roomId = document.getElementById('room-id').value.trim();
+        socket.emit('leaveRoom', { roomId });
+      });
+
+      document.getElementById('order-update').addEventListener('click', async () => {
+        const orderId = document.getElementById('order-id').value.trim();
+        const status = document.getElementById('order-status').value;
+        const courierName = document.getElementById('courier-name').value.trim();
+        const output = document.getElementById('order-result');
+
+        try {
+          const response = await fetch(`/orders/${orderId}/status`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status, courierName: courierName || undefined }),
+          });
+          const payload = await response.json();
+          output.textContent = `${response.status} ${response.statusText}\n${JSON.stringify(payload, null, 2)}`;
+        } catch (error) {
+          output.textContent = `Помилка запиту: ${error.message}`;
+        }
+      });
+
+      let eventSource = null;
+
+      document.getElementById('sse-start').addEventListener('click', () => {
+        if (eventSource) {
+          return;
+        }
+
+        eventSource = new EventSource('/notifications/events/stream');
+        eventSource.onmessage = ({ data }) => {
+          appendEvent('sse-events', data, 'sse');
+        };
+        eventSource.onerror = () => {
+          appendEvent('sse-events', 'Помилка SSE-потоку, браузер перепідключиться автоматично', 'error');
+        };
+        appendEvent('sse-events', 'EventSource підключено до /notifications/events/stream');
+      });
+
+      document.getElementById('sse-stop').addEventListener('click', () => {
+        if (!eventSource) {
+          return;
+        }
+        eventSource.close();
+        eventSource = null;
+        appendEvent('sse-events', 'EventSource відключено');
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,43 @@
+{
+  "name": "bistro-delivery",
+  "version": "1.0.0",
+  "description": "Практична робота №10 — WebSocket, SSE та email-нотифікації онлайн-магазину електроніки",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "npm run build && node dist/main",
+    "start:dev": "ts-node src/main.ts",
+    "start:prod": "node dist/main",
+    "smoke": "node scripts/smoke-test.mjs"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.2.12",
+    "@nestjs/config": "^4.0.2",
+    "@nestjs/core": "^11.2.12",
+    "@nestjs/platform-express": "^11.2.12",
+    "@nestjs/platform-socket.io": "^11.2.12",
+    "@nestjs/typeorm": "^11.0.3",
+    "@nestjs/websockets": "^11.2.12",
+    "better-sqlite3": "^12.11.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "nodemailer": "^7.0.9",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4.8.1",
+    "typeorm": "^0.3.31"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/nodemailer": "^7.0.4",
+    "socket.io-client": "^4.8.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "@scarf/scarf": false
+  }
+}
